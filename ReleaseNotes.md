@@ -1,3 +1,6 @@
+## Unreleased
+ + Fixed: a waypoint's name is shown as it is written on the COURSE page, never run as part of the page
+
 ## 2.1.0 External start timer
  + An external start timer: racer follows another plugin's `navigation.racing.startTime`,
    `timeToStart` and `status` (or `raceStatus`) as its own: a Garmin race timer through
