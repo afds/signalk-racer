@@ -415,15 +415,6 @@ module.exports = (app) => {
                         }
                     },
                     {
-                        "path": "navigation.racing.layState",
-                        "value": {
-                            "type": "string",
-                            "description": "How the point being sailed to can be reached: 'beat' or 'run' when it has to be tacked or gybed for, 'laying' when it can be laid on this tack, 'tackToLay' or 'gybeToLay' when it can on the other, 'unreachable' when the current is too strong",
-                            "displayName": "Lay state",
-                            "shortName": "Lay",
-                        }
-                    },
-                    {
                         "path": "navigation.racing.timeToMark",
                         "value": {
                             "type": "number",
@@ -431,46 +422,6 @@ module.exports = (app) => {
                             "description": "Time to sail to the point being sailed to, by the lay line when it has to be tacked or gybed for",
                             "displayName": "Time to mark",
                             "shortName": "TTM",
-                        }
-                    },
-                    {
-                        "path": "navigation.racing.estimatedTimeOfArrival",
-                        "value": {
-                            "type": "string",
-                            "units": "RFC 3339 (UTC)",
-                            "format": "date-time",
-                            "description": "When the point being sailed to will be reached, from the time to the mark",
-                            "displayName": "Arrival at mark",
-                            "shortName": "ETA",
-                        }
-                    },
-                    {
-                        "path": "navigation.racing.layPoint",
-                        "value": {
-                            "type": "object",
-                            "description": "Position of the point the lay lines, lay state and lay courses are for",
-                            "displayName": "Lay point",
-                            "shortName": "LayPt",
-                        }
-                    },
-                    {
-                        "path": "navigation.racing.layCourse.starboard",
-                        "value": {
-                            "type": "number",
-                            "units": "rad",
-                            "description": "Course over the ground along the starboard tack lay line, allowing for the current",
-                            "displayName": "Lay course starboard",
-                            "shortName": "LayS",
-                        }
-                    },
-                    {
-                        "path": "navigation.racing.layCourse.port",
-                        "value": {
-                            "type": "number",
-                            "units": "rad",
-                            "description": "Course over the ground along the port tack lay line, allowing for the current",
-                            "displayName": "Lay course port",
-                            "shortName": "LayP",
                         }
                     },
                     {
@@ -1991,11 +1942,11 @@ module.exports = (app) => {
 
     // The distance and time to the lay lines into the point being sailed to, from the bow, on
     // the COG and SOG now and allowing for the current (see layline.js), published on the
-    // spec's navigation.racing.layline and oppositeLayline paths. With them, the time to the
-    // mark that way, whether it can be laid, and the course over the ground on each tack that
-    // the lay lines run along, to draw them with; and last the point they are all for, as the
-    // course can move on a little before this follows. Cleared once when they can't be worked
-    // out.
+    // spec's navigation.racing.layline and oppositeLayline paths, with the time to the mark that
+    // way. Cleared once when they can't be worked out. The rest is only for the webapp, and kept
+    // in state.laylines for signalKApiRoutes: whether the mark can be laid, the courses over the
+    // ground the lay lines run along, to draw them with, and the point they are all for, as the
+    // course can move on a little before this follows.
     // The wind, COG and SOG and current are damped for these alone: damping the distances and
     // times instead would smear them across a tack, where they rightly jump.
     function processLaylines(position) {
@@ -2034,22 +1985,24 @@ module.exports = (app) => {
                 leeway: damped.leeway ?? setLeeway(bearing, damped.twd),
             });
         }
-        if (!result && !state.laylinesPublished)
+        if (!result && !state.laylines)
             return;
-        state.laylinesPublished = !!result;
+        state.laylines = result && {
+            point: {latitude: mark.latitude, longitude: mark.longitude},
+            state: result.state,
+            courses: result.courses,
+            layline: result.layline,
+            oppositeLayline: result.oppositeLayline,
+            timeToMark: result.timeToMark,
+            arrival: result.timeToMark != null
+                ? new Date(Date.now() + result.timeToMark * 1000).toISOString() : null,
+        };
         sendDeltas([
             {path: 'navigation.racing.layline.distance', value: result?.layline.distance ?? null},
             {path: 'navigation.racing.layline.time', value: result?.layline.time ?? null},
             {path: 'navigation.racing.oppositeLayline.distance', value: result?.oppositeLayline.distance ?? null},
             {path: 'navigation.racing.oppositeLayline.time', value: result?.oppositeLayline.time ?? null},
-            {path: 'navigation.racing.layState', value: result?.state ?? null},
             {path: 'navigation.racing.timeToMark', value: result?.timeToMark ?? null},
-            {path: 'navigation.racing.estimatedTimeOfArrival', value: result?.timeToMark != null
-                ? new Date(Date.now() + result.timeToMark * 1000).toISOString() : null},
-            {path: 'navigation.racing.layCourse.starboard', value: result?.courses.starboard ?? null},
-            {path: 'navigation.racing.layCourse.port', value: result?.courses.port ?? null},
-            {path: 'navigation.racing.layPoint', value: result
-                ? {latitude: mark.latitude, longitude: mark.longitude} : null},
         ]);
     }
 
@@ -2493,6 +2446,7 @@ module.exports = (app) => {
             state.startLine = null;
             state.polarService = null;
             state.layDamping = null;
+            state.laylines = null;
             state.rawPolar = null;
             setPolar(null);
         },
@@ -2500,6 +2454,18 @@ module.exports = (app) => {
         schema: () => racerSchema,
 
         getOpenApi: () => require('./openapi.json'),
+
+        // GET /signalk/v1/api/signalk-racer/laylines: the lay lines into the point being sailed
+        // to, for the webapp's LAYS page: the figures published and what it takes to draw and
+        // explain them, all from the same calculation; null when there are none. Here rather than
+        // under /plugins, which is for admins only once security is on (unless a server from
+        // 2.31 is told otherwise), so whoever can read the paths can read this.
+        signalKApiRoutes: (router) => {
+            router.get('/signalk-racer/laylines', (req, res) => {
+                res.json(state.laylines ?? null);
+            });
+            return router;
+        },
 
         // GET /plugins/signalk-racer/vmg: everything behind the best VMGs, for the
         // webapp's VMG detail page.

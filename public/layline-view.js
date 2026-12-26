@@ -85,29 +85,31 @@
     }
 
     /**
-     * Whether what the plugin publishes is for the waypoint shown: it follows the course a few
-     * seconds after the page does, and until then its lay lines are the last waypoint's.
+     * Whether the plugin's lay lines (nav.laylines, from its laylines endpoint) are for the waypoint shown:
+     * just after the course moves on, they can still be the last waypoint's.
      */
     function isForMark(nav) {
-        return isPosition(nav.layPoint) && isPosition(nav.mark)
-            && Math.abs(nav.layPoint.latitude - nav.mark.latitude) < 1e-7
-            && Math.abs(nav.layPoint.longitude - nav.mark.longitude) < 1e-7;
+        const point = nav.laylines && nav.laylines.point;
+        return isPosition(point) && isPosition(nav.mark)
+            && Math.abs(point.latitude - nav.mark.latitude) < 1e-7
+            && Math.abs(point.longitude - nav.mark.longitude) < 1e-7;
     }
 
     /**
      * The figures under the drawing: two for the lay lines, each a label, a time (s), a
-     * distance (m) and a tooltip, and the time to the waypoint (s) and of arrival there. While the waypoint has to be tacked or gybed for, the lay lines as published.
+     * distance (m) and a tooltip, and the time to the waypoint (s) and of arrival there. While
+     * the waypoint has to be tacked or gybed for, the lay lines as the plugin works them out.
      * When it can be laid there is no lay line to wait for: the way straight to it, and how
      * far beyond the lay line the boat is, which on a reach is only to be expected.
      */
     function readout(nav) {
-        const ours = isForMark(nav), none = {time: null, distance: null};
-        const lay = ours && nav.layline || none, other = ours && nav.oppositeLayline || none;
-        const state = ours ? nav.layState : null;
+        const ours = isForMark(nav) ? nav.laylines : {}, none = {time: null, distance: null};
+        const lay = ours.layline || none, other = ours.oppositeLayline || none;
+        const state = ours.state;
         const onTack = state === 'laying';
         const toLay = {tackToLay: 'Tack to Lay', gybeToLay: 'Gybe to Lay'}[state];
         const to = toMark(nav);
-        const mark = {time: ours && nav.timeToMark || null, arrival: ours && nav.arrival || null};
+        const mark = {time: ours.timeToMark || null, arrival: ours.arrival || null};
         if ((!onTack && !toLay && state !== 'unreachable') || !to) {
             return {
                 mark: mark,
@@ -243,7 +245,7 @@
             // out, which allow for the current, so the drawing agrees with its distances;
             // without them, at the headings. None when it has none for this mark. Starboard tack
             // green, port red.
-            const made = isForMark(nav) && nav.layCourse || {};
+            const made = isForMark(nav) && nav.laylines.courses || {};
             const known = RacerDraw.finite(made.starboard) && RacerDraw.finite(made.port);
             if (RacerDraw.finite(nav.twd) && (known || !isForMark(nav))) {
                 const angles = RacerDraw.layAngles(nav);

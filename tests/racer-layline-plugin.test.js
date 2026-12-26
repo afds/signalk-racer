@@ -55,13 +55,21 @@ function startPlugin({nextPoint = MARK, beatAngle = 45, paths = {}, polar = null
         },
     };
     const plugin = require('../index')(app);
+    let handler;
+    plugin.signalKApiRoutes({get: (path, h) => { if (path === '/signalk-racer/laylines') handler = h; }});
+    // What the LAYS page gets.
+    const served = () => {
+        let body;
+        handler({}, {json: (b) => { body = b; }});
+        return body;
+    };
     plugin.start({startLinePort: 'startPin', startLineStb: 'startBoat', timer: 300, ...options});
     const moved = async () => {
         await settle();
         subscriptions['navigation.position']({updates: [{values: [{path: 'navigation.position', value: BOAT}]}]});
         await settle();
     };
-    return {plugin, published, moved, selfPaths, subscriptions, course};
+    return {plugin, published, served, moved, selfPaths, subscriptions, course};
 }
 
 describe('racer lay lines', () => {
@@ -92,7 +100,7 @@ describe('racer lay lines', () => {
             activePolar: () => ({describe: () => ({available: true, id: 'p', performanceFactor: 0.5})}),
             polar: () => ({speedAt: () => ({value: 5})}),
         };
-        const {plugin, published, moved} = startPlugin({polar: service, paths: {
+        const {plugin, served, moved} = startPlugin({polar: service, paths: {
             'environment.wind.speedTrue': {value: 6},
             'environment.current': {value: {setTrue: Math.PI / 2, drift: 1}},
         }});
@@ -100,37 +108,36 @@ describe('racer lay lines', () => {
         await moved();
         // On port: 2.5 m/s to the north east, and 1 m/s east.
         const side = 2.5 * Math.SQRT1_2;
-        expect(published['navigation.racing.layCourse.port']).toBeCloseTo(Math.atan2(side + 1, side), 6);
-        expect(published['navigation.racing.layCourse.starboard'])
+        expect(served().courses.port).toBeCloseTo(Math.atan2(side + 1, side), 6);
+        expect(served().courses.starboard)
             .toBeCloseTo(2 * Math.PI + Math.atan2(1 - side, side), 6);
         plugin.stop();
     });
 
-    test('whether the mark can be laid is published', async () => {
-        const {plugin, published, moved, selfPaths} = startPlugin();
+    test('whether the mark can be laid is served', async () => {
+        const {plugin, served, moved, selfPaths} = startPlugin();
         await moved();
         await moved();
-        expect(published['navigation.racing.layState']).toBe('beat');
+        expect(served().state).toBe('beat');
         // The wind veers, and the mark is a reach away on port, on the other tack.
         selfPaths['environment.wind.directionTrue'] = {value: 300 * Math.PI / 180};
         selfPaths['navigation.courseOverGroundTrue'] = {value: 255 * Math.PI / 180};
         await moved();
-        expect(published['navigation.racing.layState']).toBe('tackToLay');
+        expect(served().state).toBe('tackToLay');
         selfPaths['navigation.courseOverGroundTrue'] = {value: 0};
         await moved();
-        expect(published['navigation.racing.layState']).toBe('laying');
+        expect(served().state).toBe('laying');
         plugin.stop();
     });
 
-    test('the lay state and courses are cleared when they can\'t be worked out', async () => {
-        const {plugin, published, moved, selfPaths} = startPlugin();
+    test('there are no lay lines to serve when they can\'t be worked out', async () => {
+        const {plugin, published, served, moved, selfPaths} = startPlugin();
         await moved();
         await moved();
         selfPaths['environment.wind.directionTrue'] = {value: null};
         await moved();
-        expect(published['navigation.racing.layState']).toBeNull();
-        expect(published['navigation.racing.layCourse.port']).toBeNull();
-        expect(published['navigation.racing.layCourse.starboard']).toBeNull();
+        expect(served()).toBeNull();
+        expect(published['navigation.racing.layline.distance']).toBeNull();
         plugin.stop();
     });
 
@@ -151,11 +158,12 @@ describe('racer lay lines', () => {
 
     // The port lay line's course over the ground, degrees, which only a current moves off 45.
     const portCourse = async (paths, options, tack = 'port') => {
-        const {plugin, published, moved} = startPlugin({paths, ...(options && {options: {laylineWindDamping: 0, laylineBoatDamping: 0, ...options}})});
+        const {plugin, served, moved} = startPlugin({paths, ...(options && {options: {laylineWindDamping: 0, laylineBoatDamping: 0, ...options}})});
         await moved();
         await moved();
+        const course = served().courses[tack];
         plugin.stop();
-        return published[`navigation.racing.layCourse.${tack}`] * 180 / Math.PI;
+        return course * 180 / Math.PI;
     };
 
     test('a current with a magnetic set counts, whichever way it is published', async () => {
@@ -195,17 +203,22 @@ describe('racer lay lines', () => {
         })).toBeGreaterThan(46);
     });
 
-    test('the point the lay lines are for is published after them', async () => {
-        const {plugin, published, moved, selfPaths} = startPlugin();
+    test('the page is served the figures published, and only the time to the mark is a new path', async () => {
+        const {plugin, published, served, moved} = startPlugin();
+        expect(served()).toBeNull();
         await moved();
         await moved();
-        expect(published['navigation.racing.layPoint']).toEqual(MARK);
-        const paths = Object.keys(published).filter(p => p.startsWith('navigation.racing.lay'));
-        expect(paths[paths.length - 1]).toBe('navigation.racing.layPoint');
-        selfPaths['environment.wind.directionTrue'] = {value: null};
-        await moved();
-        expect(published['navigation.racing.layPoint']).toBeNull();
+        const path = (name) => published[`navigation.racing.${name}`];
+        expect(served()).toMatchObject({
+            point: MARK,
+            layline: {distance: path('layline.distance'), time: path('layline.time')},
+            oppositeLayline: {distance: path('oppositeLayline.distance'), time: path('oppositeLayline.time')},
+            timeToMark: path('timeToMark'),
+        });
+        expect(Object.keys(published).filter(p => /\.lay|arrival/i.test(p)).sort())
+            .toEqual(['navigation.racing.layline.distance', 'navigation.racing.layline.time']);
         plugin.stop();
+        expect(served()).toBeNull();
     });
 
     test('the wind and the boat are damped, by default and as set', async () => {
@@ -214,15 +227,16 @@ describe('racer lay lines', () => {
             try {
                 const start = Date.parse('2026-01-01T00:00:00Z');
                 clock.mockReturnValue(start);
-                const {plugin, published, moved, selfPaths} = startPlugin({options});
+                const {plugin, published, served, moved, selfPaths} = startPlugin({options});
                 await moved();
                 await moved();
                 selfPaths['environment.wind.directionTrue'] = {value: 0.1};
                 selfPaths['navigation.speedOverGround'] = {value: 6};
                 clock.mockReturnValue(start + 5000);
                 await moved();
+                const {port} = served().courses;
                 plugin.stop();
-                return {twd: published['navigation.racing.layCourse.port'] - Math.PI / 4,
+                return {twd: port - Math.PI / 4,
                     sog: published['navigation.racing.layline.distance'] / published['navigation.racing.layline.time']};
             } finally {
                 clock.mockRestore();
@@ -237,17 +251,16 @@ describe('racer lay lines', () => {
     });
 
     test('the time to the mark, and when that is', async () => {
-        const {plugin, published, moved, selfPaths} = startPlugin();
+        const {plugin, published, served, moved, selfPaths} = startPlugin();
         await moved();
         await moved();
         expect(Math.abs(published['navigation.racing.timeToMark'] - 283)).toBeLessThan(2);
-        const arrival = published['navigation.racing.estimatedTimeOfArrival'];
+        const {arrival} = served();
         expect(arrival).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
         expect(Math.abs(Date.parse(arrival) - Date.now() - 1000 * published['navigation.racing.timeToMark'])).toBeLessThan(1000);
         selfPaths['environment.wind.directionTrue'] = {value: null};
         await moved();
         expect(published['navigation.racing.timeToMark']).toBeNull();
-        expect(published['navigation.racing.estimatedTimeOfArrival']).toBeNull();
         plugin.stop();
     });
 
@@ -257,23 +270,23 @@ describe('racer lay lines', () => {
         const paths = ['navigation.course.nextPoint', 'navigation.courseGreatCircle.nextPoint.position'];
 
         test.each(paths)('the lay lines follow at once, not waiting to look or for a position: %s', async (path) => {
-            const {plugin, published, moved, subscriptions, course} = startPlugin();
+            const {plugin, served, moved, subscriptions, course} = startPlugin();
             await moved();
             await moved();
-            expect(published['navigation.racing.layPoint']).toEqual(MARK);
+            expect(served().point).toEqual(MARK);
             course.nextPoint = NEXT;
             subscriptions[path]({updates: [{values: [{path, value: null}]}]});
             await settle();
-            expect(published['navigation.racing.layPoint']).toEqual(NEXT);
+            expect(served().point).toEqual(NEXT);
             course.nextPoint = null;
             subscriptions[path]({updates: [{values: [{path, value: null}]}]});
             await settle();
-            expect(published['navigation.racing.layPoint']).toBeNull();
+            expect(served()).toBeNull();
             plugin.stop();
         });
 
         test('without word of it, they follow within a few seconds', async () => {
-            const {plugin, published, moved, course} = startPlugin();
+            const {plugin, served, moved, course} = startPlugin();
             await moved();
             await moved();
             course.nextPoint = NEXT;
@@ -281,7 +294,7 @@ describe('racer lay lines', () => {
             const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 5001);
             try {
                 await moved();
-                expect(published['navigation.racing.layPoint']).toEqual(NEXT);
+                expect(served().point).toEqual(NEXT);
             } finally {
                 clock.mockRestore();
             }

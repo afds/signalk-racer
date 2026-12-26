@@ -15,14 +15,9 @@
    them alone. New settings `laylineWindDamping` (10 seconds) and `laylineBoatDamping` (5 seconds),
    0 for none; the COG and SOG start afresh on a tack, a gybe or a turn. The current is damped
    over 30 seconds
- + New path `navigation.racing.layState`: `beat` or `run` while the point being sailed to has to be
-   tacked or gybed for, `laying` when it can be laid on this tack, `tackToLay` or `gybeToLay`
-   when it can on the other, `unreachable` when the current is too strong to make it good
- + New paths `navigation.racing.timeToMark` and `navigation.racing.estimatedTimeOfArrival`: the time to
-   the point being sailed to, by the lay line while it has to be tacked or gybed for, and when
-   that is; on the LAYS page as TTM / ETA. Nothing is added for the tack itself
- + New paths `navigation.racing.layCourse.starboard` and `navigation.racing.layCourse.port`: the
-   lay lines' courses over the ground, and `navigation.racing.layPoint`: the point they are for
+ + New path `navigation.racing.timeToMark`: the time to the point being sailed to, by the lay line
+   while it has to be tacked or gybed for; on the LAYS page as TTM, with the ETA. Nothing is
+   added for the tack itself
  + The lay lines follow the course on to the next point at once, rather than within 5 seconds
  + The lay lines are measured from the bow, and BTW and DTW on the LAYS page with them
  + Webapp: LAYS page draws the lay lines along those courses, and when the waypoint can be laid,

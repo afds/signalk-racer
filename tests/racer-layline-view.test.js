@@ -13,10 +13,14 @@ const MARK = {latitude: -33.84, longitude: 151.25};
 // 1000m due south of the mark, so the drawing is north up.
 const BOAT = {latitude: -33.84 - 1000 / 111195, longitude: 151.25};
 
-const nav = (more) => ({
-    mark: MARK, position: BOAT, twd: 0, cog: rad(315), sog: 5, beatAngle: rad(45), gybeAngle: rad(135),
-    layline: {distance: 707, time: 141}, oppositeLayline: {distance: 700, time: 140},
-    layState: 'beat', layCourse: {starboard: rad(315), port: rad(45)}, layPoint: MARK, track: [], ...more,
+const nav = (laylines, more) => ({
+    mark: MARK, position: BOAT, twd: 0, cog: rad(315), sog: 5, beatAngle: rad(45), gybeAngle: rad(135), track: [],
+    // As the plugin serves them.
+    laylines: laylines && {
+        point: MARK, state: 'beat', courses: {starboard: rad(315), port: rad(45)},
+        layline: {distance: 707, time: 141}, oppositeLayline: {distance: 700, time: 140}, ...laylines,
+    },
+    ...more,
 });
 
 // The headings the lay lines are drawn to arrive at the mark on, degrees, by tack.
@@ -32,21 +36,21 @@ function drawnCourses(state) {
 
 describe('the lay lines drawn', () => {
     test('run along the courses over the ground the plugin publishes', () => {
-        const courses = drawnCourses(nav({layCourse: {starboard: rad(326), port: rad(48)}}));
+        const courses = drawnCourses(nav({courses: {starboard: rad(326), port: rad(48)}}));
         expect(courses.Starboard).toBeCloseTo(326, 0);
         expect(courses.Port).toBeCloseTo(48, 0);
     });
 
     test('are at the tack angle without them', () => {
-        const courses = drawnCourses(nav({layState: null, layPoint: null, layCourse: {starboard: null, port: null}}));
+        const courses = drawnCourses(nav(null));
         expect(courses.Starboard).toBeCloseTo(315, 0);
         expect(courses.Port).toBeCloseTo(45, 0);
     });
 });
 
 describe('when the course has moved on, until the plugin follows', () => {
-    const behind = (more) => nav({layPoint: {latitude: -33.9, longitude: 151.3}, layState: 'laying',
-        layCourse: {starboard: rad(326), port: rad(48)}, ...more});
+    const behind = (more) => nav({point: {latitude: -33.9, longitude: 151.3}, state: 'laying',
+        courses: {starboard: rad(326), port: rad(48)}, ...more});
 
     test('the old mark\'s lay lines are not drawn on the new one', () => {
         const courses = drawnCourses(behind());
@@ -62,7 +66,7 @@ describe('when the course has moved on, until the plugin follows', () => {
 });
 
 describe('a mark the current is too strong for', () => {
-    const swept = nav({layState: 'unreachable', layCourse: {starboard: null, port: null},
+    const swept = nav({state: 'unreachable', courses: {starboard: null, port: null},
         layline: {distance: null, time: null}, oppositeLayline: {distance: null, time: null}});
 
     test('has no lay lines drawn', () => {
@@ -79,7 +83,7 @@ describe('a mark the current is too strong for', () => {
 
 describe('when the plugin has no lay lines for the mark', () => {
     test('none are drawn at the headings in their place', () => {
-        expect(drawnCourses(nav({layState: null, layCourse: {starboard: null, port: null}}))).toEqual({});
+        expect(drawnCourses(nav({state: null, courses: {starboard: null, port: null}}))).toEqual({});
     });
 });
 
@@ -143,14 +147,14 @@ describe('the figures', () => {
     const none = {distance: null, time: null};
 
     test('the lay lines while the mark has to be tacked for', () => {
-        const {first, second} = RacerLaylineView.readout(nav());
+        const {first, second} = RacerLaylineView.readout(nav({}));
         expect(first).toMatchObject({label: 'Lay Line', distance: 707, time: 141});
         expect(second).toMatchObject({label: 'Other Lay', distance: 700, time: 140});
     });
 
     test('straight to the mark when laying it, and by how much it is overstood', () => {
         const {first, second} = RacerLaylineView.readout(nav({
-            layState: 'laying', timeToMark: 400, layline: none, oppositeLayline: {distance: -575, time: -192},
+            state: 'laying', timeToMark: 400, layline: none, oppositeLayline: {distance: -575, time: -192},
         }));
         expect(first.label).toBe('Laying');
         expect(Math.round(first.distance / 10)).toBe(100);
@@ -158,9 +162,9 @@ describe('the figures', () => {
         expect(second).toMatchObject({label: 'Overstood', distance: 575, time: 192});
     });
 
-    test.each([['tackToLay', 'Tack to Lay'], ['gybeToLay', 'Gybe to Lay']])('on the wrong tack: %s', (layState, label) => {
+    test.each([['tackToLay', 'Tack to Lay'], ['gybeToLay', 'Gybe to Lay']])('on the wrong tack: %s', (state, label) => {
         const {first, second} = RacerLaylineView.readout(nav({
-            layState, timeToMark: 200, layline: {distance: -259, time: -52}, oppositeLayline: none,
+            state, timeToMark: 200, layline: {distance: -259, time: -52}, oppositeLayline: none,
         }));
         expect(first).toMatchObject({label, time: 200});
         expect(Math.round(first.distance / 10)).toBe(100);
@@ -169,14 +173,14 @@ describe('the figures', () => {
 
     test('straight to the mark from the bow, as the lay lines are', () => {
         const from = (boatLength) => RacerLaylineView.readout(nav({
-            layState: 'laying', cog: 0, headingTrue: 0, boatLength})).first.distance;
+            state: 'laying'}, {cog: 0, headingTrue: 0, boatLength})).first.distance;
         expect(from(null) - from(20)).toBeCloseTo(10, 1);
     });
 
     test('the time to the waypoint and of arrival, but not the last one\'s', () => {
         const due = {timeToMark: 283, arrival: '2026-01-01T12:04:43.000Z'};
         expect(RacerLaylineView.readout(nav(due)).mark).toEqual({time: 283, arrival: due.arrival});
-        expect(RacerLaylineView.readout(nav({...due, layPoint: {latitude: 0, longitude: 0}})).mark)
+        expect(RacerLaylineView.readout(nav({...due, point: {latitude: 0, longitude: 0}})).mark)
             .toEqual({time: null, arrival: null});
     });
 });

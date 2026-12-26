@@ -90,13 +90,9 @@
         twd: null, tws: null, current: null, boatLength: null,
         beatAngle: null, gybeAngle: null, angles: null,
         track: loadTrack(),
-        // As the plugin publishes them: distances m, times s.
-        layline: {distance: null, time: null},
-        oppositeLayline: {distance: null, time: null},
-        // The time to the waypoint, s, and of arrival; whether it can be laid, the lay lines'
-        // courses over the ground, rad, and the waypoint all of these are for.
-        timeToMark: null, arrival: null,
-        layState: null, layCourse: {starboard: null, port: null}, layPoint: null,
+        // The plugin's lay lines, from its laylines endpoint: distances m, times s, courses over the
+        // ground rad, whether the waypoint can be laid, and the waypoint they are all for.
+        laylines: null,
     };
 
     // The track is kept in the browser, so it survives a reload of the page but only
@@ -200,6 +196,8 @@
         nav.mark = position && typeof position.latitude === 'number' ? position : null;
         if (point && point.name !== undefined) nav.markName = point.name || null;
         else if (changed) nav.markName = null;
+        // The plugin follows the course within moments: don't wait out the second.
+        if (changed) setTimeout(loadLaylines, 200);
         scheduleRender();
     }
 
@@ -210,10 +208,36 @@
                 if (!course) return;
                 takeNextPoint(course.nextPoint);
                 const route = course.activeRoute;
-                status(route ? `${route.name || 'Route'}: point ${route.pointIndex + 1} of ${route.pointTotal}`
+                // Not over what is wrong with the lay lines.
+                if (!laylinesFailed) status(route ? `${route.name || 'Route'}: point ${route.pointIndex + 1} of ${route.pointTotal}`
                     : course.nextPoint ? 'Sailing to a waypoint' : 'No destination set');
             })
             .catch(err => status('Failed to load the course: ' + err.message));
+    }
+
+    // The lay lines as the plugin works them out. One request at a time, so an old answer can't
+    // land on top of a newer one; given up on after a while, and then there are none to show.
+    let loadingLaylines = false, laylinesFailed = false;
+    async function loadLaylines() {
+        if (loadingLaylines) return;
+        loadingLaylines = true;
+        const giveUp = new AbortController();
+        const timer = setTimeout(() => giveUp.abort(), 4000);
+        try {
+            const res = await fetch(window.location.origin + '/signalk/v1/api/signalk-racer/laylines',
+                {credentials: 'same-origin', signal: giveUp.signal});
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            nav.laylines = await res.json();
+            if (laylinesFailed) { laylinesFailed = false; loadCourse(); }
+        } catch (err) {
+            nav.laylines = null;
+            laylinesFailed = true;
+            status('Failed to load the lay lines: ' + err.message);
+        } finally {
+            clearTimeout(timer);
+            loadingLaylines = false;
+        }
+        scheduleRender();
     }
 
     function loadInitialState() {
@@ -256,14 +280,6 @@
                     {path: 'design.length', period: 10000},
                     {path: 'performance.beatAngle', period: 5000},
                     {path: 'performance.gybeAngle', period: 5000},
-                    // As they come, in order: the point they are for is sent last.
-                    {path: 'navigation.racing.layline.*', policy: 'instant'},
-                    {path: 'navigation.racing.oppositeLayline.*', policy: 'instant'},
-                    {path: 'navigation.racing.layState', policy: 'instant'},
-                    {path: 'navigation.racing.timeToMark', policy: 'instant'},
-                    {path: 'navigation.racing.estimatedTimeOfArrival', policy: 'instant'},
-                    {path: 'navigation.racing.layCourse.*', policy: 'instant'},
-                    {path: 'navigation.racing.layPoint', policy: 'instant'},
                     ...RacerDraw.CURRENT_PATHS.map(path => ({path, period: 5000})),
                 ]
             }));
@@ -287,16 +303,6 @@
                     case 'design.length.overall': nav.boatLength = value; break;
                     case 'performance.beatAngle': nav.beatAngle = value; break;
                     case 'performance.gybeAngle': nav.gybeAngle = value; break;
-                    case 'navigation.racing.layline.distance': nav.layline.distance = value; break;
-                    case 'navigation.racing.layline.time': nav.layline.time = value; break;
-                    case 'navigation.racing.oppositeLayline.distance': nav.oppositeLayline.distance = value; break;
-                    case 'navigation.racing.oppositeLayline.time': nav.oppositeLayline.time = value; break;
-                    case 'navigation.racing.layState': nav.layState = value; break;
-                    case 'navigation.racing.timeToMark': nav.timeToMark = value; break;
-                    case 'navigation.racing.estimatedTimeOfArrival': nav.arrival = value; break;
-                    case 'navigation.racing.layPoint': nav.layPoint = value; break;
-                    case 'navigation.racing.layCourse.starboard': nav.layCourse.starboard = value; break;
-                    case 'navigation.racing.layCourse.port': nav.layCourse.port = value; break;
                     default: if (!RacerDraw.takeCurrent(nav, path, value, update.timestamp)) return;
                 }
                 scheduleRender();
@@ -308,6 +314,8 @@
     loadInitialState();
     loadCourse();
     setInterval(loadCourse, 10000);
+    loadLaylines();
+    setInterval(loadLaylines, 1000);
     // Without published angles, the polar's follow the wind.
     RacerDraw.loadAngles(nav, scheduleRender);
     setInterval(() => RacerDraw.loadAngles(nav, scheduleRender), 30000);
