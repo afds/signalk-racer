@@ -1666,7 +1666,8 @@ module.exports = (app) => {
 
         let nextTwa = null;
         const activeRoute = state.activeRoute;
-        if (activeRoute && activeRoute.nextLegHeading) {
+        // Due north is 0, so test for a number here too.
+        if (Number.isFinite(activeRoute?.nextLegHeading)) {
             nextTwa = (540 + toDegrees(twd) - activeRoute.nextLegHeading) % 360 - 180;
             app.debug(`nextTwa: ${nextTwa}`);
         }
@@ -1686,10 +1687,13 @@ module.exports = (app) => {
 
     function processRoute(activeRoute) {
         if (activeRoute) {
+            // At once, so the leg before is not used while the route is looked up, nor at the
+            // last point, which has no next leg.
+            state.activeRoute = activeRoute;
+            activeRoute.nextLegHeading = null;
             // e.g. {"href":"/resources/routes/a12eefe7-8fd3-49f7-81af-ce1f3440d3ff","name":"Course 1","reverse":false,"pointIndex":1,"pointTotal":5}
             const nextPointIndex = activeRoute.pointIndex + 1;
             if (nextPointIndex < 0 || nextPointIndex === activeRoute.pointTotal) {
-              activeRoute.nextLegHeading = null;
               sendDeltas([
                 {path: 'navigation.racing.nextLegHeading', value: null},
                 {path: 'navigation.racing.nextLegLength', value: null},
@@ -1703,6 +1707,9 @@ module.exports = (app) => {
             app.debug('processRoute:' + routeId);
             app.resourcesApi.getResource('routes', routeId).then(route => {
                 app.debug('found active route:', JSON.stringify(route));
+                // The course has moved on while the route was being looked up.
+                if (state.activeRoute !== activeRoute)
+                    return;
                 // e.g. {
                 // name:"Course 1",
                 // description:"Test race course",
@@ -1740,7 +1747,6 @@ module.exports = (app) => {
                 app.debug(`nextLegHeading: ${nextLegHeading}, nextLegLength: ${nextLegLength}`);
 
                 activeRoute.nextLegHeading = nextLegHeading;
-                state.activeRoute = activeRoute;
                 sendDeltas([
                     {path: 'navigation.racing.nextLegHeading', value: toRadians(nextLegHeading)},
                     {path: 'navigation.racing.nextLegLength', value: nextLegLength},
