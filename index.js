@@ -580,6 +580,27 @@ module.exports = (app) => {
         state.vmgLine = {port: startLine.port, stb: startLine.stb};
     }
 
+    // Start again from the waypoints: for another line, or for none.
+    function forgetLineEnds() {
+        // Ends set here since their waypoints last changed, which stand in for them: the
+        // waypoints are not always updated, or can't always be.
+        state.placedEnds = {port: null, stb: null};
+        // Where each end's waypoint was when last looked at (null for no such waypoint), to
+        // tell a change to it from one to any other; undefined until it has been.
+        state.waypointEnds = {};
+    }
+
+    // Where an end of the line is, given where its waypoint is now, if anywhere: where it was
+    // set, until its waypoint changes.
+    function lineEnd(end, waypoint) {
+        const before = state.waypointEnds[end];
+        const same = samePosition(before, waypoint) || (!before && !waypoint);
+        if (before !== undefined && !same)
+            state.placedEnds[end] = null;
+        state.waypointEnds[end] = waypoint;
+        return state.placedEnds[end] ?? waypoint;
+    }
+
     function waypointToPosition(waypoint) {
         if (
             waypoint &&
@@ -904,9 +925,13 @@ module.exports = (app) => {
 
             if (!waypointId && startLineOptions.createStartLineWaypoint)
                 waypointId = uuidv4();
-            if (waypointId)
+            if (waypointId) {
                 await app.resourcesApi.setResource('waypoints', waypointId, waypoint);
-            else
+                // The waypoint is where the end is now, so it is followed again.
+                state.waypointEnds[end] = {latitude: position.latitude, longitude: position.longitude};
+                if (samePosition(state.placedEnds[end], position))
+                    state.placedEnds[end] = null;
+            } else
                 app.debug('startline waypoint not created');
         } catch (err) {
             app.error(`Failed to set startline waypoint: ${err}`);
@@ -983,6 +1008,7 @@ module.exports = (app) => {
                 ]);
             }
 
+            state.placedEnds[end] = position;
             // Set/create the waypoint if we are configured to do so
             await setEndWaypoint(end, position, startLine, updateWaypoint);
 
@@ -1019,6 +1045,7 @@ module.exports = (app) => {
                 state.lineActive = true;
                 state.startLineName = name;
                 state.startLine = null;
+                forgetLineEnds();
                 findLineAndThenProcess(null, true);
             }
             publishLineList();
@@ -1107,6 +1134,7 @@ module.exports = (app) => {
                 {path: 'navigation.racing.startLineBearing', value: toRadians(swapped.bearing)},
             ]);
 
+            state.placedEnds = {port: swapped.port, stb: swapped.stb};
             await setEndWaypoint('port', swapped.port, swapped);
             await setEndWaypoint('stb', swapped.stb, swapped);
 
@@ -1424,6 +1452,7 @@ module.exports = (app) => {
         app.debug('deactivateLine');
         state.lineActive = false;
         state.startLine = null;
+        forgetLineEnds();
         sendDeltas([
             {path: 'navigation.racing.startLinePort', value: null},
             {path: 'navigation.racing.startLineStb', value: null},
@@ -1476,6 +1505,9 @@ module.exports = (app) => {
                     }
                 }
 
+                startLine.port = lineEnd('port', startLine.port);
+                startLine.stb = lineEnd('stb', startLine.stb);
+
                 let deltas;
                 if (startLine.port && startLine.stb) {
                     startLine.length = geolib.getPreciseDistance(startLine.port, startLine.stb, 0.1);
@@ -1494,8 +1526,9 @@ module.exports = (app) => {
                     app.debug(`STARTLINE: undefined`);
                     state.startLine = null;
                     deltas = [
-                        {path: 'navigation.racing.startLinePort', value: null},
-                        {path: 'navigation.racing.startLineStb', value: null},
+                        // An end that has been set waits for the other.
+                        {path: 'navigation.racing.startLinePort', value: state.placedEnds.port},
+                        {path: 'navigation.racing.startLineStb', value: state.placedEnds.stb},
                         {path: 'navigation.racing.startLineLength', value: null},
                         {path: 'navigation.racing.startLineBearing', value: null},
                     ];
@@ -2039,6 +2072,7 @@ module.exports = (app) => {
             state.options = options;
             discoverPolars();
             state.lineActive = true;
+            forgetLineEnds();
             state.activeRouteChecked = 0;
             state.activeRouteKey = undefined;
             state.timeToStart = options.timer;

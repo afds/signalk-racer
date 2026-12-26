@@ -136,3 +136,88 @@ describe('setting an end of the line', () => {
         plugin.stop();
     });
 });
+
+describe('an end set without its waypoint being updated', () => {
+    const off = {updateStartLineWaypoint: false};
+    const ping = (server, end = 'port', position = PINGED) => server.put('setStartLine', {end, position});
+
+    test('stays where it was set when another waypoint changes', async () => {
+        const server = await startPlugin(off);
+        await ping(server);
+        server.waypoints.c = waypoint('elsewhere', POSITION);
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(PINGED);
+        expect(server.published[STB]).toEqual(BOAT);
+        expect(server.waypoints.a).toEqual(line().a);
+        server.plugin.stop();
+    });
+
+    test('goes to its own waypoint once that is moved', async () => {
+        const server = await startPlugin(off);
+        await ping(server);
+        const at = {latitude: -33.852, longitude: 151.25};
+        server.waypoints.a = waypoint('startPin', at);
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(at);
+        server.plugin.stop();
+    });
+
+    test('is lost with its waypoint', async () => {
+        const server = await startPlugin(off);
+        await ping(server);
+        delete server.waypoints.a;
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toBeNull();
+        server.plugin.stop();
+    });
+
+    test('the same goes for swapped ends', async () => {
+        const server = await startPlugin(off);
+        await server.put('swapStartLine', {});
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(BOAT);
+        expect(server.published[STB]).toEqual(PIN);
+        server.plugin.stop();
+    });
+
+    test('and for an end whose waypoint could not be written', async () => {
+        const server = await startPlugin({readOnly: true});
+        await ping(server);
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(PINGED);
+        expect(server.errors).toHaveLength(1);
+        server.plugin.stop();
+    });
+
+    test('a line can be made without any waypoints, one end at a time', async () => {
+        const server = await startPlugin({...off, createStartLineWaypoint: false, waypoints: {}});
+        await ping(server);
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(PINGED);
+        await ping(server, 'stb', BOAT);
+        await server.waypointsChanged();
+        expect(server.published[PORT]).toEqual(PINGED);
+        expect(server.published[STB]).toEqual(BOAT);
+        expect(server.published['navigation.racing.startLineLength']).toEqual(expect.any(Number));
+        server.plugin.stop();
+    });
+
+    test('selecting a line again takes it from its waypoints', async () => {
+        const server = await startPlugin(off);
+        await ping(server);
+        await server.put('setStartLineName', {active: false});
+        await server.put('setStartLineName', {active: true});
+        await settle();
+        expect(server.published[PORT]).toEqual(PIN);
+        server.plugin.stop();
+    });
+});
+
+test('an end written to its waypoint follows it when it is moved back', async () => {
+    const {plugin, put, published, waypoints, waypointsChanged} = await startPlugin();
+    await put('setStartLine', {end: 'port', position: PINGED});
+    waypoints.a = line().a;
+    await waypointsChanged();
+    expect(published[PORT]).toEqual(PIN);
+    plugin.stop();
+});
