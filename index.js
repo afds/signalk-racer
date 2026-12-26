@@ -25,6 +25,9 @@ module.exports = (app) => {
     // The beam as a fraction of the length, when design.beam is not known: the same
     // proportion the webapp draws the hull with.
     const HULL_BEAM_RATIO = 0.36;
+    // How often the waypoints are looked through for a line while there is none, as the boat
+    // moves. A change to a waypoint has them looked through at once.
+    const FIND_LINE_MS = 10000;
     const racerSchema = {
         title: 'Signalk Racer Configuration',
         type: 'object',
@@ -1429,6 +1432,11 @@ module.exports = (app) => {
         if (!state.lineActive)
             return;
         if (!state.startLine || alwaysFindLine) {
+            const now = Date.now();
+            // Whichever way, so that a clock set back does not stop it.
+            if (!alwaysFindLine && Math.abs(now - state.lineLookedFor) < FIND_LINE_MS)
+                return;
+            state.lineLookedFor = now;
             app.resourcesApi.listResources(
                 'waypoints',
                 {}
@@ -1436,7 +1444,6 @@ module.exports = (app) => {
                 // Deactivated while the waypoints were being listed.
                 if (!state.lineActive)
                     return;
-                state.wayPointsScanned = true;
 
                 const startLine = {
                     stb: null,
@@ -2029,7 +2036,6 @@ module.exports = (app) => {
             state.lineActive = true;
             state.activeRouteChecked = 0;
             state.activeRouteKey = undefined;
-            state.wayPointsScanned = false;
             state.timeToStart = options.timer;
             state.startLine = getStartLine();
             publishLineList();
@@ -2155,7 +2161,6 @@ module.exports = (app) => {
                             app.debug("DELTA WAYPOINT: " + v.path + ' = ' + JSON.stringify(v.value))
                         })
                     });
-                    state.wayPointsScanned = false;
                     findLineAndThenProcess(undefined, true);
                 }
             )
