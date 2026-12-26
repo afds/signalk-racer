@@ -104,3 +104,35 @@ describe('with no start line', () => {
         plugin.stop();
     });
 });
+
+describe('setting an end of the line', () => {
+    const detailed = () => {
+        const {a, b} = line();
+        a.description = 'Club pin, orange';
+        a.type = 'mark';
+        a.feature.properties = {skIcon: 'pin'};
+        Object.assign(a, {timestamp: '2026-01-01T00:00:00.000Z', $source: 'resources-provider'});
+        return {a, b};
+    };
+
+    test('moves its waypoint and leaves the rest of it as it was', async () => {
+        const {plugin, put, waypoints} = await startPlugin({waypoints: detailed()});
+        await put('setStartLine', {end: 'port', position: PINGED});
+        expect(waypoints.a).toMatchObject({name: 'startPin', description: 'Club pin, orange', type: 'mark',
+            position: PINGED});
+        expect(waypoints.a.feature.properties).toEqual({skIcon: 'pin'});
+        expect(waypoints.a.feature.geometry.coordinates).toEqual([PINGED.longitude, PINGED.latitude]);
+        // The server's own, about the change before.
+        expect(waypoints.a).not.toHaveProperty('timestamp');
+        expect(waypoints.a).not.toHaveProperty('$source');
+        plugin.stop();
+    });
+
+    test('creates one when there is none', async () => {
+        const {plugin, put, waypoints} = await startPlugin({waypoints: {}});
+        await put('setStartLine', {end: 'port', position: PINGED});
+        expect(Object.values(waypoints)).toEqual([expect.objectContaining({name: 'startPin', type: 'start-pin',
+            position: PINGED})]);
+        plugin.stop();
+    });
+});

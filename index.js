@@ -863,10 +863,10 @@ module.exports = (app) => {
             let waypointId = startLine ? startLine[end + 'Id'] : null;
             app.debug(`waypointId: ${waypointId}`);
 
+            const waypoints = await app.resourcesApi.listResources('waypoints', {});
             // If we have not cached the Id of the line end, then
             if (!waypointId) {
                 // Get the ID of the last existing waypoint with the given name.
-                const waypoints = await app.resourcesApi.listResources('waypoints', {});
                 for (const [id, resource] of Object.entries(waypoints)) {
                     if (resource.name === waypointName) {
                         waypointId = id;
@@ -878,17 +878,22 @@ module.exports = (app) => {
 
             app.debug(`Startline waypoint to set ${end}(${waypointName}/${waypointId}): ${JSON.stringify(position)}`);
 
+            // The waypoint moved, with everything else it has: its description, icon and so
+            // on. The timestamp and source are the server's own, of the change before.
+            const {timestamp, $source, ...existing} = waypoints[waypointId] ?? {};
             const waypoint = {
+                type: end === 'port' ? 'start-pin' : 'start-boat',
+                ...existing,
                 name: waypointName,
                 feature: {
+                    properties: {},
+                    ...existing.feature,
                     type: 'Feature',
                     geometry: {
                         type: 'Point',
                         coordinates: [position.longitude, position.latitude]
                     },
-                    properties: {}
                 },
-                type: end === 'port' ? 'start-pin' : 'start-boat',
                 position: {
                     latitude: position.latitude,
                     longitude: position.longitude
